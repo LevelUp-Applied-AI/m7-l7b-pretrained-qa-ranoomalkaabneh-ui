@@ -4,12 +4,14 @@ Module 7 Week B — Applied Lab: Pre-Trained QA Evaluation on Tech/Entertainment
 Implement the functions below. See the lab guide for full task descriptions.
 """
 
+from collections import Counter
 import json
 import os
 import re
 import string
 
 import pandas as pd
+from transformers import pipeline
 
 
 # -- Helpers (provided — do NOT modify) --------------------------------------
@@ -54,15 +56,17 @@ def load_examples(data_path: str) -> pd.DataFrame:
 
 def normalize_answer(s: str) -> str:
     """SQuAD-style normalization (see drill / reading)."""
-    # TODO: apply the four-step SQuAD normalization (lowercase, strip articles, strip punctuation, collapse whitespace);
-    #       remember the article strip needs word-boundary regex
-    raise NotImplementedError("normalize_answer not implemented")
+   
+    s = s.lower()
+    s = re.sub(r'\b(a|an|the)\b', ' ', s)
+    s = s.translate(str.maketrans('', '', string.punctuation))
+    s = re.sub(r'\s+', ' ', s).strip()
+    return s
 
 
 def exact_match(pred: str, gold: str) -> int:
     """Return 1 if normalized prediction equals normalized gold."""
-    # TODO: compare normalized values, return int
-    raise NotImplementedError("exact_match not implemented")
+    return int(normalize_answer(pred) == normalize_answer(gold))
 
 
 def token_f1(pred: str, gold: str) -> float:
@@ -74,16 +78,36 @@ def token_f1(pred: str, gold: str) -> float:
       - one empty -> 0.0
     Returns float in [0.0, 1.0]; never NaN.
     """
-    # TODO: normalize, split, handle empty, compute multiset overlap, return F1
-    raise NotImplementedError("token_f1 not implemented")
+    pred = normalize_answer(pred)
+    gold = normalize_answer(gold)
+
+    if not pred and not gold:
+        return 1.0
+    if not pred or not gold:
+        return 0.0
+
+    pred_tokens = pred.split()
+    gold_tokens = gold.split()
+
+    common = Counter(pred_tokens) & Counter(gold_tokens)
+    num_same = sum(common.values())
+
+    if num_same == 0: 
+        return 0.0
+
+    precision = num_same / len(pred_tokens)
+    recall = num_same / len(gold_tokens)
+
+    f1 = (2 * precision * recall) / (precision + recall)
+
+    return f1
 
 
 # -- Task 2: Build the QA pipeline -------------------------------------------
 
 def build_qa_pipeline(model_name: str):
     """Construct a Hugging Face question-answering pipeline."""
-    # TODO: build a question-answering pipeline using the given model name (same as the drill)
-    raise NotImplementedError("build_qa_pipeline not implemented")
+    return pipeline("question-answering", model=model_name)
 
 
 # -- Task 3: Predict one answer ---------------------------------------------
@@ -94,8 +118,9 @@ def predict_one(qa, question: str, context: str) -> str:
 
     Returns the answer STRING only (not the full pipeline output dict).
     """
-    # TODO: invoke the pipeline on the (question, context) pair and return only the predicted answer string
-    raise NotImplementedError("predict_one not implemented")
+    
+    result = qa(question=question, context=context)
+    return result["answer"]
 
 
 # -- Task 4: Evaluate over the dataset ---------------------------------------
@@ -116,11 +141,36 @@ def evaluate_qa(qa, examples: pd.DataFrame) -> dict:
         }
     context_excerpt is the first 80 chars of the context (CSV-friendly).
     """
-    # TODO: iterate over examples, call predict_one, compute em + f1
-    # TODO: build predictions list, aggregate em/f1, return
-    raise NotImplementedError("evaluate_qa not implemented")
+    predictions = []
+    for _, row in examples.iterrows():
+        qid = row["qid"]
+        question = row["question"]
+        context = row["context"]
+        gold_answer = row["gold_answer"]
 
+        predicted_answer = predict_one(qa, question, context)
+        em = exact_match(predicted_answer, gold_answer)
+        f1 = token_f1(predicted_answer, gold_answer)
 
+        predictions.append({
+        "qid": qid,
+        "question": question,
+        "context_excerpt": context[:80],
+        "gold_answer": gold_answer,
+        "predicted_answer": predicted_answer,
+         "em": em,
+         "f1": f1,
+     })
+
+    em_mean = sum(p["em"] for p in predictions) / len(predictions)
+    f1_mean = sum(p["f1"] for p in predictions) / len(predictions)
+
+    return {
+        "em": em_mean,
+        "f1": f1_mean,
+        "n": len(predictions),
+        "predictions": predictions,
+    }
 # -- Task 5: Orchestrate -----------------------------------------------------
 
 def main() -> None:
